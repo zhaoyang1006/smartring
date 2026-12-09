@@ -1,0 +1,109 @@
+/*
+ * Wildfire "Guide" board (STM32F103VET6) - RGB LED color cycling demo
+ *
+ * Hardware (from the Wildfire Guide board schematic, 2020-05-06):
+ *   RGBLED_5MM (D3) is a common-anode RGB LED, common pin tied to 3V3
+ *     LED_R -> R48 1K -> PB5
+ *     LED_G -> resistor -> PB0
+ *     LED_B -> resistor -> PB1
+ *   Common anode wiring: GPIO LOW = LED on, GPIO HIGH = LED off
+ *
+ * Effect: red -> yellow -> green -> cyan -> blue -> magenta -> white, loop
+ *
+ * This file is pure ASCII, so it displays correctly in Keil uVision
+ * no matter which editor encoding is selected (ANSI/GBK or UTF-8).
+ */
+
+#include "stm32f10x.h"
+
+/* ---- RGB LED pins ---- */
+#define LED_GPIO_PORT   GPIOB
+#define LED_GPIO_CLK    RCC_APB2Periph_GPIOB
+#define LED_R_PIN       GPIO_Pin_5
+#define LED_G_PIN       GPIO_Pin_0
+#define LED_B_PIN       GPIO_Pin_1
+
+/* ---- Common anode: LOW level turns the LED on ---- */
+#define LED_R_ON        GPIO_ResetBits(LED_GPIO_PORT, LED_R_PIN)
+#define LED_R_OFF       GPIO_SetBits(LED_GPIO_PORT, LED_R_PIN)
+#define LED_G_ON        GPIO_ResetBits(LED_GPIO_PORT, LED_G_PIN)
+#define LED_G_OFF       GPIO_SetBits(LED_GPIO_PORT, LED_G_PIN)
+#define LED_B_ON        GPIO_ResetBits(LED_GPIO_PORT, LED_B_PIN)
+#define LED_B_OFF       GPIO_SetBits(LED_GPIO_PORT, LED_B_PIN)
+
+#define LED_ALL_OFF     do { LED_R_OFF; LED_G_OFF; LED_B_OFF; } while (0)
+
+/* System clock used by the delay routine; Wildfire Guide runs at 72 MHz */
+#define LED_SYSCLK      72000000UL
+
+/* Time each color stays on, in milliseconds */
+#define COLOR_HOLD_MS   500
+
+/*
+ * Poll-based SysTick delay (no interrupt).
+ * Safe to drop into a project that already uses SysTick_Handler.
+ */
+static void LED_Delay_ms(uint32_t ms)
+{
+    uint32_t i;
+
+    SysTick->LOAD = (LED_SYSCLK / 1000) - 1;        /* 1 ms reload value */
+    SysTick->VAL  = 0;
+    SysTick->CTRL = (1 << 2) | (1 << 0);            /* core clock, enable, no IRQ */
+
+    for (i = 0; i < ms; i++) {
+        while ((SysTick->CTRL & (1 << 16)) == 0) {  /* wait COUNTFLAG */
+        }
+    }
+
+    SysTick->CTRL = 0;                              /* stop SysTick */
+}
+
+static void LED_GPIO_Config(void)
+{
+    GPIO_InitTypeDef GPIO_InitStructure;
+
+    RCC_APB2PeriphClockCmd(LED_GPIO_CLK, ENABLE);
+
+    /* Drive all three pins HIGH (LEDs off) before switching to output mode */
+    LED_ALL_OFF;
+
+    GPIO_InitStructure.GPIO_Pin   = LED_R_PIN | LED_G_PIN | LED_B_PIN;
+    GPIO_InitStructure.GPIO_Mode  = GPIO_Mode_Out_PP;
+    GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
+    GPIO_Init(LED_GPIO_PORT, &GPIO_InitStructure);
+
+    LED_ALL_OFF;
+}
+
+/* Set the color by R/G/B flags, 1 = on, 0 = off */
+static void LED_SetColor(uint8_t r, uint8_t g, uint8_t b)
+{
+    if (r) { LED_R_ON; } else { LED_R_OFF; }
+    if (g) { LED_G_ON; } else { LED_G_OFF; }
+    if (b) { LED_B_ON; } else { LED_B_OFF; }
+}
+
+int main(void)
+{
+    /* Seven colors: red, yellow, green, cyan, blue, magenta, white */
+    static const uint8_t colors[7][3] = {
+        {1, 0, 0},   /* red */
+        {1, 1, 0},   /* yellow  = red + green */
+        {0, 1, 0},   /* green */
+        {0, 1, 1},   /* cyan    = green + blue */
+        {0, 0, 1},   /* blue */
+        {1, 0, 1},   /* magenta = red + blue */
+        {1, 1, 1}    /* white   = all three */
+    };
+    uint8_t i;
+
+    LED_GPIO_Config();
+
+    while (1) {
+        for (i = 0; i < 7; i++) {
+            LED_SetColor(colors[i][0], colors[i][1], colors[i][2]);
+            LED_Delay_ms(COLOR_HOLD_MS);
+        }
+    }
+}
